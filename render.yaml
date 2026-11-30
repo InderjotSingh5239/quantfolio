@@ -1,0 +1,72 @@
+services:
+  # 1. FastAPI Web Service
+  - type: web
+    name: quantfolio-api
+    runtime: python
+    buildCommand: "pip install -r requirements.txt && alembic upgrade head"
+    startCommand: "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
+    rootDir: backend
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: quantfolio-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: quantfolio-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: redis
+          name: quantfolio-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: redis
+          name: quantfolio-redis
+          property: connectionString
+      - key: ALLOWED_ORIGINS
+        value: "https://quantfolio.vercel.app,http://localhost:3000"
+
+  # 2. Celery Background Worker
+  - type: worker
+    name: quantfolio-worker
+    runtime: python
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "celery -A app.workers.celery_app worker --loglevel=info"
+    rootDir: backend
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: quantfolio-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: quantfolio-redis
+          property: connectionString
+      - key: CELERY_BROKER_URL
+        fromService:
+          type: redis
+          name: quantfolio-redis
+          property: connectionString
+      - key: CELERY_RESULT_BACKEND
+        fromService:
+          type: redis
+          name: quantfolio-redis
+          property: connectionString
+
+databases:
+  - name: quantfolio-db
+    databaseName: quantfolio
+    user: postgres
+    plan: standard
+
+redis:
+  - name: quantfolio-redis
+    plan: starter
