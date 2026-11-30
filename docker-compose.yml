@@ -47,7 +47,8 @@ services:
       - CELERY_RESULT_BACKEND=redis://redis:6379/2
       - CELERY_TASK_ALWAYS_EAGER=false
       - ALLOWED_ORIGINS=http://localhost:3000,http://frontend:3000
-      - AUTH_DEMO_ENABLED=true
+      - CELERY_TASK_ALWAYS_EAGER=false
+      - ALLOW_DEMO_PORTFOLIO_SEED=false
     ports:
       - "8000:8000"
     depends_on:

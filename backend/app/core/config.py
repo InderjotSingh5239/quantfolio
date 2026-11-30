@@ -1,6 +1,7 @@
 from typing import List, Optional
-from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_SECRET = "quantfolio-super-secret-key-for-development-only"
 
 
 class Settings(BaseSettings):
@@ -16,7 +17,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
-    SECRET_KEY: str = "quantfolio-super-secret-key-for-development-only"
+    SECRET_KEY: str = _DEFAULT_SECRET
     API_V1_PREFIX: str = "/api/v1"
 
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
@@ -55,7 +56,11 @@ class Settings(BaseSettings):
             return url.replace("sqlite+aiosqlite:///", "sqlite:///")
         return url
 
-    # Email (Resend preferred; SMTP fallback). Missing keys warn at startup, do not crash.
+    REDIS_URL: str = "redis://localhost:6379/0"
+    CELERY_BROKER_URL: str = "redis://localhost:6379/1"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/2"
+    CELERY_TASK_ALWAYS_EAGER: bool = False
+
     RESEND_API_KEY: Optional[str] = None
     EMAIL_FROM: str = "Quantfolio <noreply@localhost>"
     SMTP_HOST: Optional[str] = None
@@ -65,7 +70,6 @@ class Settings(BaseSettings):
     SMTP_USE_TLS: bool = True
     APP_PUBLIC_URL: str = "http://localhost:3000"
 
-    # Market Data
     ALPACA_API_KEY: Optional[str] = None
     ALPACA_SECRET_KEY: Optional[str] = None
     ALPACA_API_BASE_URL: str = "https://data.alpaca.markets/v2"
@@ -82,9 +86,29 @@ class Settings(BaseSettings):
     MAX_HISTORICAL_DAYS: int = 1825
 
     INTERNAL_CRON_TOKEN: Optional[str] = None
+    ALLOW_DEMO_PORTFOLIO_SEED: bool = False
 
     SENTRY_DSN: Optional[str] = None
     PROMETHEUS_METRICS_ENABLED: bool = True
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() == "production"
+
+    @property
+    def email_configured(self) -> bool:
+        if self.RESEND_API_KEY:
+            return True
+        return bool(self.SMTP_HOST and self.SMTP_USER and self.SMTP_PASSWORD)
+
+    def assert_secure_startup(self) -> None:
+        if not self.is_production:
+            return
+        key = (self.SECRET_KEY or "").strip()
+        if key == _DEFAULT_SECRET or len(key) < 32:
+            raise RuntimeError(
+                "SECRET_KEY must be set to a unique value of at least 32 characters when ENVIRONMENT=production."
+            )
 
 
 settings = Settings()

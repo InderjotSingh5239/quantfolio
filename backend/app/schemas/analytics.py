@@ -24,7 +24,7 @@ class PerformanceResponse(BaseModel):
 
 
 class RiskMetricsResponse(BaseModel):
-    metrics: Dict[str, Any]
+    metrics: Optional[Dict[str, Any]] = None
     parameters: Dict[str, Any]
 
 

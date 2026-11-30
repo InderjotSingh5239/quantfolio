@@ -5,6 +5,7 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { Header } from "@/components/layout/Header";
 import { TransactionModal } from "@/components/portfolio/TransactionModal";
 import { PortfolioProvider, usePortfolio } from "@/context/PortfolioContext";
+import { AuthGate } from "@/components/auth/AuthGate";
 
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const {
@@ -48,8 +49,10 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   return (
-    <PortfolioProvider>
-      <DashboardLayoutContent>{children}</DashboardLayoutContent>
-    </PortfolioProvider>
+    <AuthGate>
+      <PortfolioProvider>
+        <DashboardLayoutContent>{children}</DashboardLayoutContent>
+      </PortfolioProvider>
+    </AuthGate>
   );
 }

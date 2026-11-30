@@ -1,5 +1,5 @@
 from typing import List, Dict, Any
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user
@@ -11,6 +11,7 @@ from app.schemas.portfolio import (
     PortfolioResponse,
     PortfolioSummaryResponse,
 )
+from app.core.config import settings
 from app.services.portfolio_service import portfolio_service
 
 router = APIRouter(prefix="/portfolios", tags=["Portfolios"])
@@ -53,10 +54,6 @@ async def list_portfolios(
 ):
     """List all portfolios owned by the authenticated user."""
     portfolios = await portfolio_service.get_user_portfolios(db, current_user.id)
-    # If no portfolio exists, seed a rich demo portfolio so user can immediately view dashboard
-    if not portfolios:
-        seeded = await portfolio_service.seed_demo_portfolio_if_needed(db, current_user.id)
-        portfolios = [seeded]
 
     return ApiResponse(
         data=[
@@ -138,7 +135,12 @@ async def seed_demo_portfolio(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Seed or reseed a sample Tech & Crypto Barbell portfolio."""
+    """Seed a sample portfolio. Disabled unless ALLOW_DEMO_PORTFOLIO_SEED=true."""
+    if not settings.ALLOW_DEMO_PORTFOLIO_SEED:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "DEMO_SEED_DISABLED", "message": "Demo portfolio seeding is disabled."},
+        )
     p = await portfolio_service.seed_demo_portfolio_if_needed(db, current_user.id)
     return ApiResponse(
         data=PortfolioResponse(

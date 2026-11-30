@@ -1,5 +1,7 @@
+# Jobs run in-process via FastAPI BackgroundTasks. No Redis/Celery worker.
+# Render no longer offers a durable free Postgres plan; the `free` database
+# plan below is the lowest available starter. Upgrade only if Render requires it.
 services:
-  # 1. FastAPI Web Service
   - type: web
     name: quantfolio-api
     runtime: python
@@ -13,60 +15,15 @@ services:
         fromDatabase:
           name: quantfolio-db
           property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: redis
-          name: quantfolio-redis
-          property: connectionString
-      - key: CELERY_BROKER_URL
-        fromService:
-          type: redis
-          name: quantfolio-redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromService:
-          type: redis
-          name: quantfolio-redis
-          property: connectionString
+      - key: CELERY_TASK_ALWAYS_EAGER
+        value: "true"
+      - key: ALLOW_DEMO_PORTFOLIO_SEED
+        value: "false"
       - key: ALLOWED_ORIGINS
         value: "https://quantfolio.vercel.app,http://localhost:3000"
-
-  # 2. Celery Background Worker
-  - type: worker
-    name: quantfolio-worker
-    runtime: python
-    buildCommand: "pip install -r requirements.txt"
-    startCommand: "celery -A app.workers.celery_app worker --loglevel=info"
-    rootDir: backend
-    envVars:
-      - key: ENVIRONMENT
-        value: production
-      - key: DATABASE_URL
-        fromDatabase:
-          name: quantfolio-db
-          property: connectionString
-      - key: REDIS_URL
-        fromService:
-          type: redis
-          name: quantfolio-redis
-          property: connectionString
-      - key: CELERY_BROKER_URL
-        fromService:
-          type: redis
-          name: quantfolio-redis
-          property: connectionString
-      - key: CELERY_RESULT_BACKEND
-        fromService:
-          type: redis
-          name: quantfolio-redis
-          property: connectionString
 
 databases:
   - name: quantfolio-db
     databaseName: quantfolio
     user: postgres
-    plan: standard
-
-redis:
-  - name: quantfolio-redis
-    plan: starter
+    plan: free

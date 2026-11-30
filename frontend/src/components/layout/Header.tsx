@@ -2,9 +2,11 @@
 
 import React, { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Search, ChevronDown, Sparkles, RefreshCw, Zap } from "lucide-react";
+import { Search, ChevronDown, Zap } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { portfolioService } from "@/services/portfolio";
 import { assetService } from "@/services/assets";
+import { authService } from "@/services/auth";
 import { AssetSearchItem } from "@/types";
 
 interface HeaderProps {
@@ -18,15 +20,46 @@ export function Header({
   onSelectPortfolio,
   onOpenTradeModal,
 }: HeaderProps) {
+  const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<AssetSearchItem[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
-  // Fetch portfolios
-  const { data: portfolios = [], refetch: refetchPortfolios } = useQuery({
+  const { data: portfolios = [] } = useQuery({
     queryKey: ["portfolios"],
     queryFn: portfolioService.listPortfolios,
   });
+
+  const { data: me } = useQuery({
+    queryKey: ["auth-me"],
+    queryFn: authService.me,
+  });
+
+  const { data: market } = useQuery({
+    queryKey: ["market-status"],
+    queryFn: assetService.getMarketStatus,
+    refetchInterval: 60_000,
+  });
+
+  const feedSource: "live" | "cached" | "sandbox" | "error" | "degraded" =
+    (market?.source as "live" | "cached" | "sandbox" | "error" | "degraded") ||
+    (market?.alpaca?.status === "healthy" ? "live" : "error");
+  const feedLabel =
+    feedSource === "live"
+      ? "live"
+      : feedSource === "cached"
+        ? "cached"
+        : feedSource === "sandbox"
+          ? "sandbox"
+          : feedSource === "degraded"
+            ? "degraded"
+            : "error";
+  const feedClass =
+    feedSource === "live"
+      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+      : feedSource === "error"
+        ? "bg-rose-500/10 border-rose-500/20 text-rose-400"
+        : "bg-amber-500/10 border-amber-500/20 text-amber-400";
 
   const selectedPortfolio = portfolios.find((p) => p.id === selectedPortfolioId) || portfolios[0];
 
@@ -66,10 +99,9 @@ export function Header({
           <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
         </div>
 
-        {/* Data freshness badge */}
-        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-xs font-medium">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>Real-time Normalized Feed</span>
+        <div className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium ${feedClass}`}>
+          <span className="w-1.5 h-1.5 rounded-full bg-current" />
+          <span>{feedLabel}</span>
         </div>
       </div>
 
@@ -127,10 +159,20 @@ export function Header({
           </button>
         )}
 
-        {/* Demo Mode Badge */}
-        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/80 border border-border text-xs text-slate-300 font-medium">
-          <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-          <span className="hidden sm:inline">Demo Investor</span>
+        <div className="flex items-center gap-2">
+          <span className="hidden sm:inline text-xs text-slate-300 font-medium truncate max-w-[140px]">
+            {me?.email || ""}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              authService.logout();
+              router.replace("/login");
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-800/80 border border-border text-xs text-slate-300 font-medium"
+          >
+            Sign out
+          </button>
         </div>
       </div>
     </header>

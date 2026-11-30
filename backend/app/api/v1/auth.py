@@ -1,15 +1,19 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.api.deps import get_db, get_current_user
+from app.core.config import settings
+from app.core.rate_limit import limiter
 from app.core.security import (
     hash_password,
     verify_password,
     create_access_token,
     create_refresh_token,
     decode_token,
+    hash_sensitive_token,
+    tokens_match,
     VERIFICATION_EXPIRE_MINUTES,
     RESET_EXPIRE_MINUTES,
 )
@@ -26,9 +30,16 @@ from app.schemas.auth import (
     TokenResponse,
     UserProfile,
 )
-from app.services.email_service import generate_otp, send_verification_email, send_password_reset_email
+from app.services.email_service import (
+    generate_otp,
+    send_verification_email,
+    send_password_reset_email,
+    EmailDeliveryError,
+)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+_AUTH_LIMIT = "5/minute"
 
 
 def _tokens(user: User) -> TokenResponse:
@@ -43,8 +54,21 @@ def _api_error(status_code: int, code: str, message: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message})
 
 
+def _require_email_delivery() -> None:
+    if settings.email_configured:
+        return
+    if settings.is_production:
+        raise _api_error(
+            503,
+            "EMAIL_UNAVAILABLE",
+            "Email delivery is not configured. Cannot complete this request.",
+        )
+
+
 @router.post("/register", response_model=ApiResponse[dict], status_code=status.HTTP_201_CREATED)
-async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit(_AUTH_LIMIT)
+async def register(request: Request, payload: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    _require_email_delivery()
     email = payload.email.lower().strip()
     existing = await db.execute(select(User).where(User.email == email))
     if existing.scalar_one_or_none():
@@ -55,25 +79,31 @@ async def register(payload: RegisterRequest, db: AsyncSession = Depends(get_db))
         email=email,
         hashed_password=hash_password(payload.password),
         email_verified=False,
-        verification_token=otp,
+        verification_token=hash_sensitive_token(otp),
         verification_token_expires_at=datetime.now(timezone.utc) + timedelta(minutes=VERIFICATION_EXPIRE_MINUTES),
     )
     db.add(user)
     await db.commit()
     await db.refresh(user)
-    await send_verification_email(email, otp)
+    try:
+        await send_verification_email(email, otp)
+    except EmailDeliveryError as exc:
+        raise _api_error(503, "EMAIL_UNAVAILABLE", str(exc)) from exc
     return ApiResponse(
         data={"id": user.id, "email": user.email, "email_verified": False, "message": "Check your inbox for a 6-digit verification code."}
     )
 
 
-async def _issue_new_otp(user: User) -> None:
-    user.verification_token = generate_otp()
+async def _issue_new_otp(user: User) -> str:
+    otp = generate_otp()
+    user.verification_token = hash_sensitive_token(otp)
     user.verification_token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=VERIFICATION_EXPIRE_MINUTES)
+    return otp
 
 
 @router.post("/verify-email", response_model=ApiResponse[TokenResponse])
-async def verify_email(payload: VerifyEmailRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit(_AUTH_LIMIT)
+async def verify_email(request: Request, payload: VerifyEmailRequest, db: AsyncSession = Depends(get_db)):
     email = payload.email.lower().strip()
     res = await db.execute(select(User).where(User.email == email))
     user = res.scalar_one_or_none()
@@ -82,7 +112,7 @@ async def verify_email(payload: VerifyEmailRequest, db: AsyncSession = Depends(g
     expires = user.verification_token_expires_at
     if expires and expires.tzinfo is None:
         expires = expires.replace(tzinfo=timezone.utc)
-    if not expires or expires < datetime.now(timezone.utc) or user.verification_token != payload.code.strip():
+    if not expires or expires < datetime.now(timezone.utc) or not tokens_match(payload.code.strip(), user.verification_token):
         raise _api_error(400, "INVALID_OR_EXPIRED_TOKEN", "Invalid or expired verification code.")
 
     user.email_verified = True
@@ -94,20 +124,25 @@ async def verify_email(payload: VerifyEmailRequest, db: AsyncSession = Depends(g
 
 
 @router.post("/resend-verification", response_model=ApiResponse[dict])
-async def resend_verification(payload: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit(_AUTH_LIMIT)
+async def resend_verification(request: Request, payload: ResendVerificationRequest, db: AsyncSession = Depends(get_db)):
+    _require_email_delivery()
     email = payload.email.lower().strip()
     res = await db.execute(select(User).where(User.email == email))
     user = res.scalar_one_or_none()
-    # Always succeed to avoid email enumeration
     if user and not user.email_verified:
-        await _issue_new_otp(user)
+        otp = await _issue_new_otp(user)
         await db.commit()
-        await send_verification_email(email, user.verification_token)
+        try:
+            await send_verification_email(email, otp)
+        except EmailDeliveryError:
+            pass
     return ApiResponse(data={"message": "If that account exists and is unverified, a new code was sent."})
 
 
 @router.post("/login", response_model=ApiResponse[TokenResponse])
-async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit(_AUTH_LIMIT)
+async def login(request: Request, payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     email = payload.email.lower().strip()
     res = await db.execute(select(User).where(User.email == email))
     user = res.scalar_one_or_none()
@@ -129,26 +164,35 @@ async def refresh_tokens(payload: RefreshRequest, db: AsyncSession = Depends(get
     user = res.scalar_one_or_none()
     if not user:
         raise _api_error(401, "USER_NOT_FOUND", "User account no longer exists.")
+    if not user.email_verified:
+        raise _api_error(403, "EMAIL_NOT_VERIFIED", "Please verify your email before signing in.")
     return ApiResponse(data=_tokens(user))
 
 
 @router.post("/request-password-reset", response_model=ApiResponse[dict])
-async def request_password_reset(payload: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
+@limiter.limit(_AUTH_LIMIT)
+async def request_password_reset(request: Request, payload: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
+    _require_email_delivery()
     email = payload.email.lower().strip()
     res = await db.execute(select(User).where(User.email == email))
     user = res.scalar_one_or_none()
     if user:
-        token = generate_otp() + generate_otp() + generate_otp()  # 18-digit token
-        user.reset_token = token
+        token = generate_otp() + generate_otp() + generate_otp()
+        user.reset_token = hash_sensitive_token(token)
         user.reset_token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=RESET_EXPIRE_MINUTES)
         await db.commit()
-        await send_password_reset_email(email, token)
+        try:
+            await send_password_reset_email(email, token)
+        except EmailDeliveryError:
+            pass
     return ApiResponse(data={"message": "If that account exists, a reset email was sent."})
 
 
 @router.post("/reset-password", response_model=ApiResponse[dict])
-async def reset_password(payload: PasswordResetConfirm, db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(User).where(User.reset_token == payload.token.strip()))
+@limiter.limit(_AUTH_LIMIT)
+async def reset_password(request: Request, payload: PasswordResetConfirm, db: AsyncSession = Depends(get_db)):
+    token_hash = hash_sensitive_token(payload.token.strip())
+    res = await db.execute(select(User).where(User.reset_token == token_hash))
     user = res.scalar_one_or_none()
     expires = user.reset_token_expires_at if user else None
     if expires and expires.tzinfo is None:

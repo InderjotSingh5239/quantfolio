@@ -1,3 +1,5 @@
+import hmac
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
@@ -58,6 +60,22 @@ def create_refresh_token(user_id: str, email: str) -> str:
             "exp": now + timedelta(days=REFRESH_TOKEN_EXPIRE_DAYS),
         }
     )
+
+
+def hash_sensitive_token(raw: str) -> str:
+    """Deterministic HMAC so hashed OTPs/reset tokens can be looked up."""
+    return hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        raw.strip().encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def tokens_match(raw: str, stored_hash: Optional[str]) -> bool:
+    if not stored_hash:
+        return False
+    digest = hash_sensitive_token(raw)
+    return hmac.compare_digest(digest, stored_hash)
 
 
 def decode_token(token: str, expected_type: Optional[str] = "access") -> Dict[str, Any]:

@@ -6,7 +6,7 @@ export const analyticsService = {
     api.get<PerformanceData>(`/api/v1/portfolios/${portfolioId}/performance?benchmark=${benchmark}&days=${days}`),
 
   getRiskMetrics: (portfolioId: string) =>
-    api.get<{ metrics: RiskMetrics; parameters: any }>(`/api/v1/portfolios/${portfolioId}/metrics`),
+    api.get<{ metrics: RiskMetrics | null; parameters: any }>(`/api/v1/portfolios/${portfolioId}/metrics`),
 
   getDrawdown: (portfolioId: string) =>
     api.get<DrawdownData>(`/api/v1/portfolios/${portfolioId}/drawdown`),

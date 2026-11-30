@@ -30,6 +30,7 @@ class AssetQuote(BaseModel):
     currency: str = "USD"
     provider: str
     is_stale: bool = False
+    source: str = "live"  # live | cached | sandbox | degraded
 
 
 class AssetSearchResult(BaseModel):

@@ -18,8 +18,8 @@ export const simulationService = {
 
     // 2. Poll job status
     const jobId = job.job_id;
-    for (let i = 0; i < 30; i++) {
-      await new Promise((r) => setTimeout(r, 1000));
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, 2000));
       const statusRes = await api.get<any>(`/api/v1/jobs/${jobId}`);
       if (statusRes.status === "COMPLETED" && statusRes.result) {
         return statusRes.result;

@@ -1,5 +1,4 @@
 import secrets
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
@@ -7,12 +6,16 @@ from app.core.config import settings
 from app.core.logging import logger
 
 
+class EmailDeliveryError(RuntimeError):
+    pass
+
+
 def generate_otp(length: int = 6) -> str:
     return "".join(str(secrets.randbelow(10)) for _ in range(length))
 
 
 async def send_email(to_email: str, subject: str, html: str, text: str) -> bool:
-    """Send email via Resend, then SMTP. Never crash; warn if unconfigured."""
+    """Send email via Resend, then SMTP. Production fails closed if unconfigured."""
     if settings.RESEND_API_KEY:
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
@@ -56,6 +59,9 @@ async def send_email(to_email: str, subject: str, html: str, text: str) -> bool:
             return True
         except Exception as e:
             logger.warning("smtp_send_error", error=str(e))
+
+    if settings.is_production:
+        raise EmailDeliveryError("Email delivery is not configured for this environment.")
 
     logger.warning(
         "email_unconfigured_otp_logged_for_dev",

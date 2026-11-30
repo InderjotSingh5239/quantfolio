@@ -6,9 +6,12 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from app.core.config import settings
+from app.core.rate_limit import limiter
 from app.core.logging import setup_logging, logger
 from app.core.telemetry import init_sentry, REQUEST_COUNT, REQUEST_LATENCY
 from app.core.database import init_db, async_engine
@@ -19,12 +22,13 @@ from app.api.v1 import api_v1_router
 async def lifespan(app: FastAPI):
     # Startup
     setup_logging()
+    settings.assert_secure_startup()
     init_sentry()
     logger.info("quantfolio_starting", environment=settings.ENVIRONMENT, version=settings.APP_VERSION)
     if not settings.RESEND_API_KEY and not (settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD):
         logger.warning(
             "email_delivery_unconfigured",
-            detail="Set RESEND_API_KEY or SMTP_* env vars. Verification codes will be written to logs in this environment.",
+            detail="Set RESEND_API_KEY or SMTP_* env vars. Development logs codes; production auth email endpoints fail closed.",
         )
     await init_db()
     from app.workers.scheduler import start_scheduler
@@ -35,15 +39,21 @@ async def lifespan(app: FastAPI):
     await async_engine.dispose()
 
 
+_docs = None if settings.is_production else "/docs"
+_redoc = None if settings.is_production else "/redoc"
+_openapi = None if settings.is_production else "/openapi.json"
+
 app = FastAPI(
     title="Quantfolio API",
     description="Professional Stock & Cryptocurrency Portfolio Intelligence Platform API",
     version=settings.APP_VERSION,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url=_docs,
+    redoc_url=_redoc,
+    openapi_url=_openapi,
     lifespan=lifespan,
 )
+app.state.limiter = limiter
+app.add_middleware(SlowAPIMiddleware)
 
 # CORS Middleware
 app.add_middleware(
@@ -53,6 +63,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    return JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "error": {
+                "code": "RATE_LIMITED",
+                "message": "Too many requests. Wait a moment and retry.",
+            },
+            "request_id": request_id,
+        },
+    )
 
 
 # Structured Request Logging & Prometheus Metrics Middleware
@@ -179,7 +204,17 @@ async def readiness_check():
 
 @app.get("/metrics", tags=["Operational"])
 async def prometheus_metrics():
-    """Prometheus telemetry scrape endpoint."""
+    """Prometheus scrape endpoint. Disabled in production unless INTERNAL_CRON_TOKEN is sent."""
+    if settings.is_production:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"error": {"code": "NOT_FOUND", "message": "Not found."}},
+        )
+    if not settings.PROMETHEUS_METRICS_ENABLED:
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"error": {"code": "NOT_FOUND", "message": "Not found."}},
+        )
     return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 

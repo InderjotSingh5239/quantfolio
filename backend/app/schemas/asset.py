@@ -26,6 +26,7 @@ class AssetQuoteResponse(BaseModel):
     currency: str
     provider: str
     is_stale: bool
+    source: str = "live"
 
 
 class AssetSearchItem(BaseModel):

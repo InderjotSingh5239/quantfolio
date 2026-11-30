@@ -1,6 +1,9 @@
 /** Same-origin `/api/v1` so Next.js can attach the session cookie (see `next.config.mjs` rewrite). */
 const API_BASE = "";
 
+const ACCESS_KEY = "qf_access_token";
+const REFRESH_KEY = "qf_refresh_token";
+
 export class ApiError extends Error {
   code: string;
   status: number;
@@ -15,17 +18,74 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+function storage(): Storage | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage;
+}
+
+export function getAccessToken(): string | null {
+  return storage()?.getItem(ACCESS_KEY) ?? null;
+}
+
+export function getRefreshToken(): string | null {
+  return storage()?.getItem(REFRESH_KEY) ?? null;
+}
+
+export function setTokens(access: string, refresh: string): void {
+  const s = storage();
+  if (!s) return;
+  s.setItem(ACCESS_KEY, access);
+  s.setItem(REFRESH_KEY, refresh);
+}
+
+export function clearTokens(): void {
+  const s = storage();
+  if (!s) return;
+  s.removeItem(ACCESS_KEY);
+  s.removeItem(REFRESH_KEY);
+}
+
+async function parseError(response: Response, payload: any): Promise<ApiError> {
+  const errorMsg = payload?.error?.message || payload?.detail?.message || payload?.detail || "An unexpected error occurred.";
+  const errorCode = payload?.error?.code || payload?.detail?.code || `HTTP_${response.status}`;
+  const message = typeof errorMsg === "string" ? errorMsg : "An unexpected error occurred.";
+  return new ApiError(message, errorCode, response.status, payload?.error?.details);
+}
+
+async function refreshAccessToken(): Promise<boolean> {
+  const refresh = getRefreshToken();
+  if (!refresh) return false;
+  const response = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+    body: JSON.stringify({ refresh_token: refresh }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    clearTokens();
+    return false;
+  }
+  const data = payload.data !== undefined ? payload.data : payload;
+  if (!data?.access_token || !data?.refresh_token) {
+    clearTokens();
+    return false;
+  }
+  setTokens(data.access_token, data.refresh_token);
+  return true;
+}
+
+async function request<T>(endpoint: string, options: RequestInit = {}, retried = false): Promise<T> {
   const url = `${API_BASE}${endpoint}`;
   const headers = new Headers(options.headers || {});
-  
-  if (!headers.has("Content-Type")) {
+
+  if (!headers.has("Content-Type") && options.body) {
     headers.set("Content-Type", "application/json");
   }
 
-  // Supply demo token by default if no auth header set
-  if (!headers.has("Authorization")) {
-    headers.set("Authorization", "Bearer demo-token");
+  const access = getAccessToken();
+  if (access && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${access}`);
   }
 
   const response = await fetch(url, {
@@ -40,10 +100,20 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
   const payload = await response.json().catch(() => ({}));
 
+  if (
+    !response.ok &&
+    response.status === 401 &&
+    !retried &&
+    (payload?.error?.code === "TOKEN_EXPIRED" || payload?.detail?.code === "TOKEN_EXPIRED")
+  ) {
+    const ok = await refreshAccessToken();
+    if (ok) {
+      return request<T>(endpoint, options, true);
+    }
+  }
+
   if (!response.ok) {
-    const errorMsg = payload?.error?.message || payload?.detail || "An unexpected error occurred.";
-    const errorCode = payload?.error?.code || `HTTP_${response.status}`;
-    throw new ApiError(errorMsg, errorCode, response.status, payload?.error?.details);
+    throw await parseError(response, payload);
   }
 
   return payload.data !== undefined ? payload.data : payload;

@@ -37,14 +37,14 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* Demo Sandbox Control */}
+      {/* Optional demo seed — only works when ALLOW_DEMO_PORTFOLIO_SEED=true */}
       <div className="bg-card border border-border rounded-xl p-5 shadow-sm space-y-3">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
           <Sparkles className="w-4 h-4 text-amber-400" />
-          <span>Interactive Demo Sandbox</span>
+          <span>Demo seed (off by default)</span>
         </div>
         <p className="text-xs text-slate-400 leading-relaxed">
-          Instantly reseed your workspace with a balanced multi-asset barbell portfolio featuring historical transactions, real-time quotes, and calculated risk metrics.
+          Seeding is disabled unless the API is started with ALLOW_DEMO_PORTFOLIO_SEED=true.
         </p>
         <button
           onClick={handleReseed}
@@ -52,7 +52,7 @@ export default function SettingsPage() {
           className="flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold border border-border transition"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${seeding ? "animate-spin" : ""}`} />
-          <span>{seeding ? "Reseeding Portfolio..." : "Reseed Demo Portfolio"}</span>
+          <span>{seeding ? "Requesting..." : "Request demo seed"}</span>
         </button>
       </div>
 
@@ -97,7 +97,7 @@ export default function SettingsPage() {
           <span>Security & User Authorization</span>
         </div>
         <p className="text-slate-400 leading-relaxed">
-          Quantfolio enforces strict user-level tenancy (`user_id == current_user.id`) across all SQL queries, preventing cross-user portfolio enumeration. Authentication tokens are verified via Clerk RS256 JWKS validation.
+          Quantfolio enforces user-level tenancy (`user_id == current_user.id`) on portfolio, job, and alert queries. Sessions use Quantfolio HS256 JWTs after email/password verification.
         </p>
       </div>
     </div>

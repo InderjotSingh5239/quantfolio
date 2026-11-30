@@ -1,12 +1,13 @@
 from typing import List
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, get_current_user
 from app.models.user import User
 from app.schemas.common import ApiResponse
 from app.schemas.asset import AssetQuoteResponse, AssetSearchItem
+from app.providers.exceptions import MarketDataUnavailable
 from app.services.market_data_service import market_data_service
 
 router = APIRouter(prefix="/assets", tags=["Market Data & Assets"])
@@ -25,7 +26,13 @@ async def search_assets(
     current_user: User = Depends(get_current_user),
 ):
     """Global search across stocks, ETFs, and cryptocurrencies."""
-    results = await market_data_service.search_assets(q)
+    try:
+        results = await market_data_service.search_assets(q)
+    except MarketDataUnavailable as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": "MARKET_DATA_UNAVAILABLE", "message": e.message},
+        ) from e
     return ApiResponse(
         data=[
             AssetSearchItem(
@@ -48,7 +55,13 @@ async def get_asset_quote(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieve latest real-time quote for a specific asset."""
-    quote = await market_data_service.get_quote(symbol, asset_type)
+    try:
+        quote = await market_data_service.get_quote(symbol, asset_type)
+    except MarketDataUnavailable as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": "MARKET_DATA_UNAVAILABLE", "message": e.message},
+        ) from e
     return ApiResponse(
         data=AssetQuoteResponse(
             symbol=quote.symbol,
@@ -62,6 +75,7 @@ async def get_asset_quote(
             currency=quote.currency,
             provider=quote.provider,
             is_stale=quote.is_stale,
+            source=quote.source,
         )
     )
 
@@ -77,13 +91,19 @@ async def get_historical_prices(
 ):
     """Retrieve normalized historical OHLCV bars for an asset."""
     start_date = datetime.now(timezone.utc) - timedelta(days=days)
-    bars = await market_data_service.get_historical_bars(
-        db=db,
-        symbol=symbol,
-        asset_type=asset_type,
-        start=start_date,
-        interval=interval,
-    )
+    try:
+        bars = await market_data_service.get_historical_bars(
+            db=db,
+            symbol=symbol,
+            asset_type=asset_type,
+            start=start_date,
+            interval=interval,
+        )
+    except MarketDataUnavailable as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail={"code": "MARKET_DATA_UNAVAILABLE", "message": e.message},
+        ) from e
     return ApiResponse(
         data=[
             {

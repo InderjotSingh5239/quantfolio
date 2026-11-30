@@ -213,7 +213,7 @@ export interface AssetQuote {
   currency: string;
   provider: string;
   is_stale: boolean;
-  source?: "live" | "cached" | "sandbox";
+  source?: "live" | "cached" | "sandbox" | "degraded";
 }
 
 export interface JobStatusPayload {
@@ -251,4 +251,4 @@ export interface TokenPair {
   email_verified: boolean;
 }
 
-export type DataSource = "live" | "cached" | "sandbox";
+export type DataSource = "live" | "cached" | "sandbox" | "degraded" | "error";

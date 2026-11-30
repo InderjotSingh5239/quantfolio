@@ -22,8 +22,10 @@ import { HoldingsTable } from "@/components/portfolio/HoldingsTable";
 import { usePortfolio } from "@/context/PortfolioContext";
 
 export default function OverviewDashboard() {
-  const { selectedPortfolioId: portfolioId } = usePortfolio();
+  const { selectedPortfolioId: portfolioId, refetchPortfolios } = usePortfolio();
   const [benchmark, setBenchmark] = useState("SPY");
+  const [newName, setNewName] = useState("My Portfolio");
+  const [creating, setCreating] = useState(false);
 
   // Fetch portfolio summary
   const { data: summary, refetch: refetchSummary } = useQuery({
@@ -72,6 +74,36 @@ export default function OverviewDashboard() {
     });
   }
 
+  if (!portfolioId) {
+    return (
+      <div className="bg-card border border-border rounded-xl p-6 space-y-3 max-w-md">
+        <h2 className="text-base font-bold text-slate-100">No portfolio yet</h2>
+        <p className="text-xs text-slate-400">Create a book to start recording trades. Nothing is seeded automatically.</p>
+        <input
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          className="w-full bg-slate-900 text-sm text-slate-200 px-3 py-2 rounded-lg border border-border"
+        />
+        <button
+          type="button"
+          disabled={creating || !newName.trim()}
+          onClick={async () => {
+            setCreating(true);
+            try {
+              await portfolioService.createPortfolio({ name: newName.trim() });
+              await refetchPortfolios();
+            } finally {
+              setCreating(false);
+            }
+          }}
+          className="px-3 py-2 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-60"
+        >
+          {creating ? "Creating..." : "Create portfolio"}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       {/* Top Metric Cards Grid */}
@@ -117,7 +149,7 @@ export default function OverviewDashboard() {
             <Activity className="w-3.5 h-3.5 text-primary" />
           </div>
           <div className="text-xl font-bold text-white tracking-tight font-mono">
-            {metrics?.sharpe_ratio?.toFixed(2) ?? "1.45"}
+            {metrics?.sharpe_ratio != null ? metrics.sharpe_ratio.toFixed(2) : "—"}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">Rf: 4.5% annual</div>
         </div>
@@ -129,7 +161,7 @@ export default function OverviewDashboard() {
             <Activity className="w-3.5 h-3.5 text-amber-400" />
           </div>
           <div className="text-xl font-bold text-white tracking-tight font-mono">
-            {metrics?.volatility ? `${metrics.volatility.toFixed(1)}%` : "18.2%"}
+            {metrics?.volatility != null ? `${metrics.volatility.toFixed(1)}%` : "—"}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">Annualized risk</div>
         </div>
@@ -141,7 +173,7 @@ export default function OverviewDashboard() {
             <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
           </div>
           <div className="text-xl font-bold text-rose-400 tracking-tight font-mono">
-            {metrics?.max_drawdown ? `-${metrics.max_drawdown.toFixed(1)}%` : "-8.4%"}
+            {metrics?.max_drawdown != null ? `-${metrics.max_drawdown.toFixed(1)}%` : "—"}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">Peak-to-trough</div>
         </div>

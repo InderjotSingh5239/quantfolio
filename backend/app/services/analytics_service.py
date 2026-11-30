@@ -145,16 +145,20 @@ class AnalyticsService:
         )
         snapshots = snaps_res.scalars().all()
 
-        if len(snapshots) >= 5:
-            val_arr = np.array([float(s.total_value) for s in snapshots], dtype=np.float64)
-            returns = calculate_simple_returns(val_arr)
-        else:
-            # Calibrated baseline returns based on current holdings
-            summary = await portfolio_service.get_portfolio_summary(db, user_id, portfolio_id)
-            holdings = summary["holdings"]
-            # Weighted average volatility
-            returns = np.random.normal(0.0004, 0.012, 120)
-            val_arr = np.array([float(portfolio.cash) + sum(h["current_value"] for h in holdings)])
+        if len(snapshots) < 5:
+            return {
+                "metrics": None,
+                "parameters": {
+                    "reason": "insufficient_history",
+                    "required_snapshots": 5,
+                    "available_snapshots": len(snapshots),
+                    "annualization_convention": "252 trading days (equities) / 365 days (crypto)",
+                    "confidence_levels": ["95%", "99%"],
+                },
+            }
+
+        val_arr = np.array([float(s.total_value) for s in snapshots], dtype=np.float64)
+        returns = calculate_simple_returns(val_arr)
 
         rf_rate = settings.DEFAULT_RISK_FREE_RATE
         volatility = calculate_volatility(returns)
@@ -279,7 +283,21 @@ class AnalyticsService:
             weights.append(summary["portfolio"]["cash"] / summary["portfolio"]["total_value"])
 
         risk = await self.get_risk_metrics(db, user_id, portfolio_id)
-        m = risk["metrics"]
+        m = risk.get("metrics")
+        if not m:
+            return {
+                "overall_score": 0.0,
+                "rating": "CRITICAL",
+                "components": {"diversification": 0.0, "concentration": 0.0, "risk": 0.0, "performance": 0.0},
+                "metrics_summary": {
+                    "hhi": 0.0,
+                    "max_weight": 0.0,
+                    "volatility": 0.0,
+                    "max_drawdown": 0.0,
+                    "sharpe_ratio": 0.0,
+                },
+                "disclaimer": "Insufficient snapshot history to compute a risk-based health score.",
+            }
 
         return calculate_health_score(
             weights=weights,
@@ -300,14 +318,19 @@ class AnalyticsService:
         symbols = [h["symbol"] for h in holdings]
         bars_dict: Dict[str, List[float]] = {}
 
+        from app.providers.exceptions import MarketDataUnavailable
+
         for sym in symbols:
-            bars = await market_data_service.get_historical_bars(
-                db=db,
-                symbol=sym,
-                asset_type="crypto" if sym in ("BTC", "ETH", "SOL") else "stock",
-                start=datetime.now(timezone.utc) - timedelta(days=90),
-            )
-            bars_dict[sym] = [b.close for b in bars] if bars else [100.0] * 30
+            try:
+                bars = await market_data_service.get_historical_bars(
+                    db=db,
+                    symbol=sym,
+                    asset_type="crypto" if sym in ("BTC", "ETH", "SOL") else "stock",
+                    start=datetime.now(timezone.utc) - timedelta(days=90),
+                )
+                bars_dict[sym] = [b.close for b in bars] if bars else []
+            except MarketDataUnavailable:
+                bars_dict[sym] = []
 
         min_len = min(len(v) for v in bars_dict.values())
         if min_len < 5:

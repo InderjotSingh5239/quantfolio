@@ -4,7 +4,7 @@ import httpx
 from app.core.config import settings
 from app.core.logging import logger
 from app.providers.base import MarketDataProvider, MarketBar, AssetQuote, AssetSearchResult
-from app.providers.sandbox import SandboxProvider
+from app.providers.exceptions import MarketDataUnavailable
 
 
 class BinanceProvider(MarketDataProvider):
@@ -15,7 +15,6 @@ class BinanceProvider(MarketDataProvider):
 
     def __init__(self):
         self.base_url = settings.BINANCE_API_BASE_URL.rstrip("/")
-        self.fallback = SandboxProvider()
 
     def _normalize_symbol(self, symbol: str) -> str:
         s = symbol.upper().replace("-USD", "").replace("/USD", "").replace("USD", "")
@@ -49,11 +48,12 @@ class BinanceProvider(MarketDataProvider):
                         currency="USD",
                         provider="binance",
                         is_stale=False,
+                        source="live",
                     )
         except Exception as e:
             logger.warning("binance_quote_failed", symbol=clean_sym, error=str(e))
 
-        return await self.fallback.get_asset_quote(clean_sym, "crypto")
+        raise MarketDataUnavailable(f"Binance quote unavailable for {clean_sym}.", provider="binance")
 
     async def get_historical_bars(
         self,
@@ -106,10 +106,72 @@ class BinanceProvider(MarketDataProvider):
         except Exception as e:
             logger.warning("binance_klines_failed", symbol=clean_sym, error=str(e))
 
-        return await self.fallback.get_historical_bars(clean_sym, "crypto", start, end, interval)
+        raise MarketDataUnavailable(f"Binance klines unavailable for {clean_sym}.", provider="binance")
 
     async def search_assets(self, query: str) -> List[AssetSearchResult]:
-        return await self.fallback.search_assets(query)
+        q = query.strip().upper().replace("-USD", "").replace("/USD", "").replace("USDT", "")
+        if not q:
+            return []
+        url = f"{settings.COINGECKO_API_BASE_URL.rstrip('/')}/search?query={query.strip()}"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(url)
+                if resp.status_code != 200:
+                    raise MarketDataUnavailable(
+                        f"CoinGecko search failed (HTTP {resp.status_code}).",
+                        provider="coingecko",
+                    )
+                coins = resp.json().get("coins") or []
+                results: List[AssetSearchResult] = []
+                for c in coins[:15]:
+                    symbol = str(c.get("symbol", "")).upper()
+                    if not symbol:
+                        continue
+                    results.append(
+                        AssetSearchResult(
+                            symbol=symbol,
+                            name=str(c.get("name") or symbol),
+                            asset_type="crypto",
+                            exchange="CRYPTO",
+                            currency="USD",
+                            provider="coingecko",
+                        )
+                    )
+                if results:
+                    return results
+        except MarketDataUnavailable:
+            raise
+        except Exception as e:
+            logger.warning("coingecko_search_failed", error=str(e))
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(f"{self.base_url}/api/v3/exchangeInfo")
+                if resp.status_code != 200:
+                    raise MarketDataUnavailable("Binance exchangeInfo unavailable.", provider="binance")
+                results = []
+                for s in resp.json().get("symbols", []):
+                    if s.get("status") != "TRADING" or not str(s.get("symbol", "")).endswith("USDT"):
+                        continue
+                    base = str(s.get("baseAsset", ""))
+                    if q in base or q in str(s.get("symbol", "")):
+                        results.append(
+                            AssetSearchResult(
+                                symbol=base,
+                                name=base,
+                                asset_type="crypto",
+                                exchange="BINANCE",
+                                currency="USD",
+                                provider="binance",
+                            )
+                        )
+                    if len(results) >= 15:
+                        break
+                return results
+        except MarketDataUnavailable:
+            raise
+        except Exception as e:
+            raise MarketDataUnavailable("Crypto asset search failed.", provider="binance") from e
 
     async def get_market_status(self) -> dict:
         return {
